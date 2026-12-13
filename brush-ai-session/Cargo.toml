@@ -1,0 +1,31 @@
+[package]
+name = "brush-ai-session"
+description = "Interactive AI mode state machine, onboarding/model selector, and prompt/input routing for brush-ai"
+version = "0.1.0"
+categories.workspace = true
+edition.workspace = true
+keywords.workspace = true
+license.workspace = true
+readme.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+bench = false
+
+[lints]
+workspace = true
+
+[dependencies]
+brush-agent = { version = "0.1.0", path = "../brush-agent" }
+brush-ai = { version = "0.1.0", path = "../brush-ai" }
+brush-ai-context = { version = "0.1.0", path = "../brush-ai-context" }
+serde = { version = "1.0", features = ["derive"] }
+thiserror = "2.0"
+tokio = { version = "1.52", features = ["io-std", "io-util", "macros", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tracing = "0.1"
+
+[dev-dependencies]
+tempfile = "3.27"
+tokio = { version = "1.52", features = ["macros", "rt-multi-thread"] }

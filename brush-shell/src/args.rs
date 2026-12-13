@@ -244,6 +244,16 @@ pub struct CommandLineArgs {
     )]
     pub zsh_style_hooks: bool,
 
+    /// Start interactive shell in AI mode.
+    #[cfg(feature = "ai-shell")]
+    #[arg(long = "ai", help_heading = "AI shell options")]
+    pub ai_mode: bool,
+
+    /// Disable the `ai` builtin and interactive AI mode/bindings for this session.
+    #[cfg(feature = "ai-shell")]
+    #[arg(long = "no-ai", help_heading = "AI shell options")]
+    pub no_ai: bool,
+
     /// Input backend.
     #[arg(
         long = "input-backend",

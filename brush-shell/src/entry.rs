@@ -309,6 +309,8 @@ async fn run_async(
         InputBackendType::Reedline => {
             let mut input_backend =
                 brush_interactive::ReedlineInputBackend::new(&ui_options, &shell)?;
+            #[cfg(feature = "ai-shell")]
+            install_ai_keybindings_if_enabled(&shell, &args).await;
             run_in_shell(&shell, args, &mut input_backend, &ui_options).await
         }
         #[cfg(not(reedline_backend))]
@@ -320,6 +322,8 @@ async fn run_async(
             let mut locked_shell = shell.lock().await;
             input_backend.install_key_bindings(&mut locked_shell);
             drop(locked_shell);
+            #[cfg(feature = "ai-shell")]
+            install_ai_keybindings_if_enabled(&shell, &args).await;
             run_in_shell(&shell, args, &mut input_backend, &ui_options).await
         }
         #[cfg(not(basic_backend))]
@@ -340,6 +344,8 @@ async fn run_async(
             let mut locked_shell = shell.lock().await;
             input_backend.install_key_bindings(&mut locked_shell);
             drop(locked_shell);
+            #[cfg(feature = "ai-shell")]
+            install_ai_keybindings_if_enabled(&shell, &args).await;
             run_in_shell(&shell, args, &mut input_backend, &ui_options).await
         }
         #[cfg(not(vt_backend))]
@@ -363,6 +369,29 @@ async fn run_async(
     };
 
     Ok(exit_code)
+}
+
+#[cfg(feature = "ai-shell")]
+async fn install_ai_keybindings_if_enabled(
+    shell_ref: &brush_interactive::ShellRef<BrushShellExtensions>,
+    args: &CommandLineArgs,
+) {
+    if args.no_ai {
+        return;
+    }
+    let locked = shell_ref.lock().await;
+    let toggle_spec = locked
+        .builtin_state::<brush_ai_session::SharedAiSession>()
+        .map_or_else(
+            || String::from("ctrl-g"),
+            |s| {
+                let guard = tokio::task::block_in_place(|| {
+                    tokio::runtime::Handle::current().block_on(s.0.lock())
+                });
+                guard.config.ui.toggle_mode.clone()
+            },
+        );
+    crate::ai_adapter::install_ai_keybindings(&*locked, &toggle_spec);
 }
 
 /// Runs the shell according to the provided command-line arguments.
@@ -404,6 +433,32 @@ async fn run_in_shell(
     // Otherwise read commands interactively: -s was given (positional args become parameters;
     // a script named among them is *not* run), or nothing to run was specified.
     } else if read_commands_from_stdin {
+        #[cfg(feature = "ai-shell")]
+        {
+            let mut interactive_shell = brush_interactive::InteractiveShell::new(
+                shell_ref,
+                input_backend,
+                &interactive_options,
+            )?;
+            if !args.no_ai {
+                let locked = shell_ref.lock().await;
+                if let (Some(session), Some(plain_flag)) = (
+                    locked
+                        .builtin_state::<brush_ai_session::SharedAiSession>()
+                        .cloned(),
+                    locked
+                        .builtin_state::<brush_interactive::PlainTextInputFlag>()
+                        .cloned(),
+                ) {
+                    drop(locked);
+                    interactive_shell = interactive_shell.with_hook(Box::new(
+                        crate::ai_adapter::AiInteractiveHook::new(session, plain_flag),
+                    ));
+                }
+            }
+            interactive_shell.run_interactively().await?;
+        }
+        #[cfg(not(feature = "ai-shell"))]
         brush_interactive::InteractiveShell::new(shell_ref, input_backend, &interactive_options)?
             .run_interactively()
             .await?;
@@ -620,8 +675,33 @@ async fn instantiate_shell_from_args(
     #[cfg(feature = "experimental-builtins")]
     let shell = shell.experimental_builtins();
 
+    // Add `ai` builtin unless `--no-ai` was passed.
+    #[cfg(feature = "ai-shell")]
+    let shell = if args.no_ai {
+        shell
+    } else {
+        shell.builtin(
+            "ai",
+            brush_core::builtins::Registration::of::<brush_ai_pipe::AiCommand>(),
+        )
+    };
+
     // Build the shell.
     let mut shell = shell.build().await?;
+
+    #[cfg(feature = "ai-shell")]
+    if !args.no_ai {
+        let session = brush_ai_session::SharedAiSession::new(args.no_ai, args.ai_mode);
+        let initial_plain = {
+            let guard = session.0.lock().await;
+            guard.mode == brush_ai_session::SessionMode::Ai
+        };
+        let plain_flag = brush_interactive::PlainTextInputFlag(std::sync::Arc::new(
+            std::sync::atomic::AtomicBool::new(initial_plain),
+        ));
+        shell.set_builtin_state(session);
+        shell.set_builtin_state(plain_flag);
+    }
 
     // Make adjustments.
     if let Some(xtrace_file_path) = &args.xtrace_file_path {

@@ -65,7 +65,16 @@ impl MinimalInputBackend {
 
             result.push_str(line.as_str());
 
-            if !crate::completeness::needs_more_input(shell_ref, result.as_str()) {
+            let is_plain_text = {
+                let locked = tokio::task::block_in_place(|| {
+                    tokio::runtime::Handle::current().block_on(shell_ref.lock())
+                });
+                locked
+                    .builtin_state::<crate::PlainTextInputFlag>()
+                    .is_some_and(|flag| flag.should_treat_as_plain(result.as_str()))
+            };
+
+            if is_plain_text || !crate::completeness::needs_more_input(shell_ref, result.as_str()) {
                 break;
             }
         }

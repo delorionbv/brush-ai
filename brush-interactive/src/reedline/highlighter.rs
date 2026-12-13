@@ -1,9 +1,10 @@
 use crate::styles::kind_to_style;
-use crate::{highlighting, refs};
+use crate::{PlainTextInputFlag, highlighting, refs};
 use nu_ansi_term::Style;
 
 pub(crate) struct ReedlineHighlighter<SE: brush_core::ShellExtensions> {
     pub shell: refs::ShellRef<SE>,
+    pub plain_input: Option<PlainTextInputFlag>,
 }
 
 pub(crate) struct PlainTextHighlighter;
@@ -19,6 +20,16 @@ impl reedline::Highlighter for PlainTextHighlighter {
 impl<SE: brush_core::ShellExtensions> reedline::Highlighter for ReedlineHighlighter<SE> {
     #[expect(clippy::significant_drop_tightening)]
     fn highlight(&self, line: &str, cursor: usize) -> reedline::StyledText {
+        if self
+            .plain_input
+            .as_ref()
+            .is_some_and(|flag| flag.should_treat_as_plain(line))
+        {
+            let mut styled = reedline::StyledText::new();
+            styled.push((Style::new(), line.to_owned()));
+            return styled;
+        }
+
         let shell = tokio::task::block_in_place(|| {
             tokio::runtime::Handle::current().block_on(self.shell.lock())
         });

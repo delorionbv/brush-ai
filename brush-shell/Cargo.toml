@@ -89,11 +89,26 @@ experimental-parser = [
     "brush-parser/winnow-parser",
 ]
 schema = ["dep:schemars"]
+ai-shell = [
+    "dep:async-trait",
+    "dep:brush-agent",
+    "dep:brush-ai",
+    "dep:brush-ai-context",
+    "dep:brush-ai-pipe",
+    "dep:brush-ai-session",
+    "dep:tokio-util",
+]
 
 [lints]
 workspace = true
 
 [dependencies]
+async-trait = { version = "0.1", optional = true }
+brush-agent = { version = "0.1.0", path = "../brush-agent", optional = true }
+brush-ai = { version = "0.1.0", path = "../brush-ai", optional = true }
+brush-ai-context = { version = "0.1.0", path = "../brush-ai-context", optional = true }
+brush-ai-pipe = { version = "0.1.0", path = "../brush-ai-pipe", optional = true }
+brush-ai-session = { version = "0.1.0", path = "../brush-ai-session", optional = true }
 brush-core = { version = "^0.6.0", path = "../brush-core" }
 brush-winnow-args-adapter = { version = "^0.1.0", path = "../brush-winnow-args-adapter" }
 brush-builtins = { version = "^0.3.0", path = "../brush-builtins" }
@@ -119,7 +134,8 @@ tokio = { version = "1.52.3", features = ["rt", "sync"] }
 
 [target.'cfg(any(unix, windows))'.dependencies]
 crossterm = "0.29.0"
-tokio = { version = "1.52.3", features = ["rt", "rt-multi-thread", "sync"] }
+tokio = { version = "1.52.3", features = ["rt", "rt-multi-thread", "signal", "sync"] }
+tokio-util = { version = "0.7", features = ["rt"], optional = true }
 
 [target.wasm32-unknown-unknown.dependencies]
 getrandom = { version = "0.4.2", features = ["wasm_js"] }

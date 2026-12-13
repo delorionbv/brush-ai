@@ -2,6 +2,8 @@
 
 #![allow(dead_code)]
 
+#[cfg(feature = "ai-shell")]
+mod ai_adapter;
 mod args;
 mod brushctl;
 pub mod bundled;

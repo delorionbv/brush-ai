@@ -53,6 +53,66 @@ fn read_prompt_commands<SE: brush_core::ShellExtensions>(
     }
 }
 
+/// Optional flag stored in [`brush_core::Shell::builtin_state`] indicating plain-text input mode.
+///
+/// When enabled, shell multiline quote continuation and syntax highlighting are bypassed unless
+/// the current buffer starts with `!`.
+#[derive(Clone, Default)]
+pub struct PlainTextInputFlag(pub std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl PlainTextInputFlag {
+    /// Returns whether plain-text editor mode is active for `line`.
+    #[must_use]
+    pub fn should_treat_as_plain(&self, line: &str) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed) && !line.starts_with('!')
+    }
+}
+
+/// Result of intercepting an interactive input line before shell history and execution.
+pub enum HookLineAction {
+    /// Execute through standard shell parsing and record history/preexec hooks.
+    ExecuteShell(String),
+    /// Execute inside the shell without recording bash history or firing preexec hooks.
+    ExecuteHidden(String),
+    /// The hook handled the input directly; update `$?` and optionally update the read buffer.
+    Handled {
+        /// Exit code returned by the hook operation.
+        exit_code: u8,
+        /// Optional replacement read buffer `(contents, cursor)` to apply before the next prompt.
+        next_buffer: Option<(String, usize)>,
+    },
+}
+
+/// Optional host hook for prompt customization and pre-execution line routing.
+///
+/// Allows embedders to decorate prompts, gate pre-prompt hooks, and intercept submitted lines
+/// or bound commands without coupling `brush-interactive` to any specific extension.
+pub trait InteractiveHook<SE: brush_core::ShellExtensions>: Send {
+    /// Customizes `prompt` right before reading the next line of input.
+    fn on_compose_prompt(
+        &mut self,
+        _shell: &mut brush_core::Shell<SE>,
+        _prompt: &mut InteractivePrompt,
+    ) {
+    }
+
+    /// Returns whether `PROMPT_COMMAND` and `precmd` hooks should run for this prompt cycle.
+    fn should_run_pre_prompt(&self, _shell: &brush_core::Shell<SE>) -> bool {
+        true
+    }
+
+    /// Intercepts an interactive line or bound command before shell history or execution.
+    fn on_line<'a>(
+        &'a mut self,
+        shell: &'a crate::ShellRef<SE>,
+        line: String,
+        user_input: bool,
+        current_buffer: Option<(String, usize)>,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<HookLineAction, ShellError>> + Send + 'a>,
+    >;
+}
+
 /// Represents an interactive shell that displays prompts, interactively reads user input, etc.
 pub struct InteractiveShell<'a, IB: InputBackend, SE: brush_core::ShellExtensions> {
     /// The underlying shell instance.
@@ -65,6 +125,8 @@ pub struct InteractiveShell<'a, IB: InputBackend, SE: brush_core::ShellExtension
     _terminal_control: Option<brush_core::terminal::TerminalControl>,
     /// Options.
     options: InteractiveOptions,
+    /// Optional host hook for prompt customization and line interception.
+    hook: Option<Box<dyn InteractiveHook<SE>>>,
 }
 
 impl<'a, IB: InputBackend, SE: brush_core::ShellExtensions> InteractiveShell<'a, IB, SE> {
@@ -104,7 +166,15 @@ impl<'a, IB: InputBackend, SE: brush_core::ShellExtensions> InteractiveShell<'a,
             terminal_integration,
             _terminal_control: terminal_control,
             options: options.clone(),
+            hook: None,
         })
+    }
+
+    /// Installs an optional host hook for prompt customization and line routing.
+    #[must_use]
+    pub fn with_hook(mut self, hook: Box<dyn InteractiveHook<SE>>) -> Self {
+        self.hook = Some(hook);
+        self
     }
 
     /// Runs the interactive shell loop, reading commands from standard input and writing
@@ -195,15 +265,25 @@ impl<'a, IB: InputBackend, SE: brush_core::ShellExtensions> InteractiveShell<'a,
         // isn't interactive in the `$-` sense, so bash runs no PROMPT_COMMAND and expands no
         // PS1 there.
         let prompt = if shell.options().interactive {
+            let run_pre = self
+                .hook
+                .as_ref()
+                .is_none_or(|h| h.should_run_pre_prompt(&shell));
+
             // Run any pre-prompt actions.
-            if let ControlFlow::Break(exit) =
-                Self::run_pre_prompt_actions(&mut shell, &self.options).await?
+            if run_pre
+                && let ControlFlow::Break(exit) =
+                    Self::run_pre_prompt_actions(&mut shell, &self.options).await?
             {
                 return Ok(InteractiveExecutionResult::Executed(exit));
             }
 
             // Compose the prompt.
-            Self::compose_prompt(&mut shell, &self.terminal_integration).await?
+            let mut prompt = Self::compose_prompt(&mut shell, &self.terminal_integration).await?;
+            if let Some(ref mut hook) = self.hook {
+                hook.on_compose_prompt(&mut shell, &mut prompt);
+            }
+            prompt
         } else {
             InteractivePrompt::default()
         };
@@ -213,12 +293,11 @@ impl<'a, IB: InputBackend, SE: brush_core::ShellExtensions> InteractiveShell<'a,
         // Read input.
         match self.input.read_line(&self.shell, prompt).await? {
             ReadResult::Input(read_result) => {
-                // We got a line of input -- execute it.
-                self.execute_line(read_result, true /* user input */).await
+                self.dispatch_line(read_result, true /* user input */).await
             }
             ReadResult::BoundCommand(read_result) => {
-                // We got a line that was bound to keybindings; execute it.
-                self.execute_line(read_result, false /* user input */).await
+                self.dispatch_line(read_result, false /* user input */)
+                    .await
             }
             ReadResult::Eof => {
                 // We're done!
@@ -232,6 +311,40 @@ impl<'a, IB: InputBackend, SE: brush_core::ShellExtensions> InteractiveShell<'a,
                     .lock()
                     .await
                     .set_last_exit_status(result.exit_code.into());
+                Ok(InteractiveExecutionResult::Executed(result))
+            }
+        }
+    }
+
+    async fn dispatch_line(
+        &mut self,
+        read_result: String,
+        user_input: bool,
+    ) -> Result<InteractiveExecutionResult, ShellError> {
+        let Some(ref mut hook) = self.hook else {
+            return self.execute_line(read_result, user_input).await;
+        };
+
+        let buffer_info = self.input.get_read_buffer();
+        match hook
+            .on_line(&self.shell, read_result, user_input, buffer_info)
+            .await?
+        {
+            HookLineAction::ExecuteShell(cmd) => self.execute_line(cmd, user_input).await,
+            HookLineAction::ExecuteHidden(cmd) => self.execute_line(cmd, false).await,
+            HookLineAction::Handled {
+                exit_code,
+                next_buffer,
+            } => {
+                let result: brush_core::ExecutionResult =
+                    brush_core::ExecutionExitCode::from(exit_code).into();
+                self.shell
+                    .lock()
+                    .await
+                    .set_last_exit_status(result.exit_code.into());
+                if let Some((buf, cursor)) = next_buffer {
+                    self.input.set_read_buffer(buf, cursor);
+                }
                 Ok(InteractiveExecutionResult::Executed(result))
             }
         }

@@ -15,6 +15,12 @@ members = [
     "brush-bundled-tests",
     "fuzz",
     "xtask",
+    # brush-ai extensions
+    "brush-ai",
+    "brush-ai-context",
+    "brush-agent",
+    "brush-ai-session",
+    "brush-ai-pipe",
 ]
 default-members = ["brush-shell"]
 

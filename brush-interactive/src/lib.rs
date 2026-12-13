@@ -4,7 +4,10 @@ mod error;
 pub use error::ShellError;
 
 mod interactive_shell;
-pub use interactive_shell::{InteractiveExecutionResult, InteractiveOptions, InteractiveShell};
+pub use interactive_shell::{
+    HookLineAction, InteractiveExecutionResult, InteractiveHook, InteractiveOptions,
+    InteractiveShell, PlainTextInputFlag,
+};
 
 mod zsh_hooks;
 pub use zsh_hooks::init as init_zsh_style_hooks;

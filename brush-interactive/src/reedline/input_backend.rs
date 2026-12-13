@@ -50,6 +50,13 @@ impl ReedlineInputBackend {
         let mutable_edit_mode = edit_mode::MutableEditMode::new(key_bindings);
         let updatable_bindings = mutable_edit_mode.bindings();
 
+        let plain_input = {
+            let locked = tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(shell_ref.lock())
+            });
+            locked.builtin_state::<crate::PlainTextInputFlag>().cloned()
+        };
+
         // Create helper objects that implement reedline traits; each will
         // hold a reference to the shell.
         let completer = completer::ReedlineCompleter {
@@ -57,9 +64,11 @@ impl ReedlineInputBackend {
         };
         let validator = validator::ReedlineValidator {
             shell: shell_ref.clone(),
+            plain_input: plain_input.clone(),
         };
         let syntax_highlighter = highlighter::ReedlineHighlighter {
             shell: shell_ref.clone(),
+            plain_input,
         };
         let history = history::ReedlineHistory {
             shell: shell_ref.clone(),

@@ -1,0 +1,28 @@
+[package]
+name = "brush-ai-pipe"
+description = "The `ai` pipe filter and AI session management builtin for brush-ai"
+version = "0.1.0"
+categories.workspace = true
+edition.workspace = true
+keywords.workspace = true
+license.workspace = true
+readme.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+bench = false
+
+[lints]
+workspace = true
+
+[dependencies]
+brush-ai = { version = "0.1.0", path = "../brush-ai" }
+brush-ai-context = { version = "0.1.0", path = "../brush-ai-context" }
+brush-ai-session = { version = "0.1.0", path = "../brush-ai-session" }
+brush-core = { version = "^0.6.0", path = "../brush-core" }
+futures = "0.3"
+thiserror = "2.0"
+tokio = { version = "1.52", features = ["macros", "signal", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tracing = "0.1"
